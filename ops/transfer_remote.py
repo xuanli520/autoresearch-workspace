@@ -30,8 +30,9 @@ def main() -> int:
     auth = monitor.load_auth(args.auth)
     host = monitor.apply_auth({"transport": "ssh", "connect_timeout_seconds": 20}, auth)
     remote_python = (
-        "import pathlib,sys; p=pathlib.Path(sys.argv[1]); p.parent.mkdir(parents=True,exist_ok=True); "
-        "f=p.open('wb'); "
+        "import os,pathlib,sys; os.umask(0o077); p=pathlib.Path(sys.argv[1]); "
+        "p.parent.mkdir(parents=True,exist_ok=True,mode=0o700); "
+        "f=p.open('wb'); os.chmod(p,0o600); "
         "\nwhile True:\n b=sys.stdin.buffer.read(1024*1024); "
         "\n if not b: break\n f.write(b)\n"
         "f.close()"
@@ -44,15 +45,21 @@ def main() -> int:
         )
     remote = shlex.join(["python3", "-c", remote_python, args.remote_path])
     command = monitor.ssh_command(host, remote, password_auth=True)
-    password = host["password"]
     temp_dir = Path(tempfile.mkdtemp(prefix="autoresearch-transfer-"))
     fifo = temp_dir / "password.fifo"
-    os.mkfifo(fifo, 0o600)
-    fifo_fd = os.open(fifo, os.O_RDWR)
-    env = os.environ.copy()
-    env.update({"AUTORESEARCH_SSH_PASSWORD_FIFO": str(fifo), "SSH_ASKPASS": str(ROOT / "tools/gpu_monitor/askpass.py"), "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":autoresearch-transfer"})
+    fifo_fd = None
     try:
-        os.write(fifo_fd, password.encode() + b"\n")
+        os.mkfifo(fifo, 0o600)
+        identity = monitor.inspect_fifo(str(fifo))
+        fifo_fd = monitor.open_password_fifo(str(fifo), identity, os.O_RDWR)
+        payload = monitor.password_bytes(host["password"]) + b"\n"
+        if len(payload) > os.fpathconf(fifo_fd, "PC_PIPE_BUF") or os.write(fifo_fd, payload) != len(payload):
+            raise ValueError("SSH password could not be written atomically")
+        monitor.validate_helper(ROOT / "tools/gpu_monitor/askpass.py")
+        env = os.environ.copy()
+        env.update({monitor.FIFO_PATH_ENV: str(fifo), monitor.FIFO_IDENTITY_ENV: identity,
+                    "SSH_ASKPASS": str(ROOT / "tools/gpu_monitor/askpass.py"),
+                    "SSH_ASKPASS_REQUIRE": "force", "DISPLAY": ":autoresearch-transfer"})
         if args.download:
             args.source.parent.mkdir(parents=True, exist_ok=True)
             fd, partial = tempfile.mkstemp(prefix=".download-", dir=args.source.parent)
@@ -99,7 +106,8 @@ def main() -> int:
         print(f"completed {args.source} -> {args.remote_path} ({sent} bytes)")
         return 0
     finally:
-        os.close(fifo_fd)
+        if fifo_fd is not None:
+            os.close(fifo_fd)
         shutil.rmtree(temp_dir, ignore_errors=True)
 
 

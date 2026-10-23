@@ -20,7 +20,7 @@ class CompletionProviderTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, *args, task_env_config=None, **kwargs):
                 self.task_env_config = task_env_config or types.SimpleNamespace(gpus=0)
 
-            def _write_resources_compose_file(self):
+            async def _write_resources_compose_file(self):
                 return self.resources_path
 
             async def start(self, force_build):
@@ -62,7 +62,7 @@ class CompletionProviderTests(unittest.IsolatedAsyncioTestCase):
         environment._run_docker_compose_command = mock.AsyncMock(return_value=types.SimpleNamespace(stdout='a' * 64 + '\n'))
         return environment
 
-    def test_cdi_uses_only_scheduler_device_without_legacy_request(self):
+    async def test_cdi_uses_only_scheduler_device_without_legacy_request(self):
         environment = self.provider()
         environment.gpu_attachment = 'cdi'
         environment.task_env_config = types.SimpleNamespace(gpus=1)
@@ -74,7 +74,7 @@ class CompletionProviderTests(unittest.IsolatedAsyncioTestCase):
                     {'driver': 'nvidia', 'count': 1, 'capabilities': ['gpu']}]} }}}}}))
             environment.resources_path = path
             with mock.patch.dict('os.environ', {'CUDA_VISIBLE_DEVICES': gpu}):
-                environment._write_resources_compose_file()
+                await environment._write_resources_compose_file()
             main = json.loads(path.read_text())['services']['main']
             self.assertEqual(main['devices'], ['nvidia.com/gpu=' + gpu])
             self.assertNotIn('devices', main['deploy']['resources']['reservations'])
@@ -94,12 +94,12 @@ class CompletionProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "require gpu_attachment='cdi'"):
             cls(gpu_attachment='device-request', task_env_config=types.SimpleNamespace(gpus=1))
 
-    def test_legacy_device_request_is_rejected(self):
+    async def test_legacy_device_request_is_rejected(self):
         environment = self.provider()
         environment.gpu_attachment = 'device-request'
         environment.task_env_config = types.SimpleNamespace(gpus=1)
         with self.assertRaisesRegex(ValueError, "require gpu_attachment='cdi'"):
-            environment._write_resources_compose_file()
+            await environment._write_resources_compose_file()
 
     async def test_both_gpu_roles_reject_legacy_before_container_start(self):
         for trusted in (False, True):
@@ -237,7 +237,7 @@ class CompletionProviderTests(unittest.IsolatedAsyncioTestCase):
                 await environment.start(False)
         self.assertFalse(hasattr(environment, 'started_mounts'))
 
-    def test_scheduler_limits_use_compose_deploy_string_types(self):
+    async def test_scheduler_limits_use_compose_deploy_string_types(self):
         environment = self.provider()
         environment.gpu_attachment = 'cdi'
         environment.task_env_config = types.SimpleNamespace(gpus=1)
@@ -250,7 +250,7 @@ class CompletionProviderTests(unittest.IsolatedAsyncioTestCase):
             with mock.patch.dict('os.environ', {'CUDA_VISIBLE_DEVICES': 'GPU-' + 'a' * 32,
                                                'GPU_SCHEDULER_JOB_DIR': directory}), \
                     mock.patch('tools.gpu_scheduler.resource_limits.docker_overrides', return_value=limits):
-                environment._write_resources_compose_file()
+                await environment._write_resources_compose_file()
             main = json.loads(path.read_text())['services']['main']
             self.assertEqual(main['mem_limit'], 8589934592)
             self.assertEqual(main['deploy']['resources']['limits'],

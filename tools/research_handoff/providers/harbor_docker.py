@@ -131,9 +131,9 @@ class ManagedDockerEnvironment(DockerEnvironment):
         self._managed_build_path.write_text(compose_override(document) if gpu else json.dumps(document))
         return [*paths, self._managed_build_path]
 
-    def _write_resources_compose_file(self):
+    async def _write_resources_compose_file(self):
         gpu = self._validate_gpu_attachment()
-        path = super()._write_resources_compose_file()
+        path = await super()._write_resources_compose_file()
         document = json.loads(path.read_text())
         if os.environ.get("GPU_SCHEDULER_JOB_DIR"):
             from tools.gpu_scheduler.resource_limits import docker_overrides
